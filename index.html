@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Nuestra galaxia</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#05010f; font-family:system-ui,sans-serif; }
+  canvas { display:block; touch-action:none; cursor:grab; }
+  #ayuda { position:fixed; bottom:14px; width:100%; text-align:center; color:#ffd6ee; font-size:13px; opacity:.75; pointer-events:none; }
+  #carta { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%) scale(0); width:75%; max-width:340px;
+           background:#fff0f8; color:#7a1650; padding:24px; border-radius:22px; text-align:center; font-size:20px;
+           box-shadow:0 0 40px #ff6fc4; transition:transform .25s; }
+  #carta.visible { transform:translate(-50%,-50%) scale(1); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="carta"></div>
+<div id="ayuda">Arrastra para moverte · Pellizca o usa la rueda para acercarte · Toca un capibara</div>
+
+<script>
+// ===== CAMBIA AQUÍ TUS MENSAJES =====
+const MENSAJES = [
+  "Te quiero ❤️", "Eres mi universo ✨", "Contigo todo es mejor 🥰",
+  "Mi persona favorita 💕", "Te elegiría mil veces 💫", "Eres mi estrella 🌟",
+  "Me encantas 😘", "Juntos hasta el infinito ♾️"
+];
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let W, H;
+function ajustar() {
+  const d = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * d; canvas.height = H * d;
+  canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener("resize", ajustar);
+ajustar();
+
+const azar = (a, b) => a + Math.random() * (b - a);
+
+// Estrellas del fondo
+const fondo = Array.from({length: 350}, () => ({
+  x: Math.random(), y: Math.random(), r: azar(.3, 1.6), v: azar(.00005, .0003), f: azar(0, 6)
+}));
+
+// Galaxia en espiral (puntos en 3D)
+const COLORES = ["#ffffff", "#ff8ad8", "#b388ff", "#7ecbff", "#ffe29a"];
+const estrellas = Array.from({length: 2200}, (_, i) => {
+  const radio = Math.pow(Math.random(), .7) * 900;
+  const ang = (i % 4) * Math.PI / 2 + radio * .006 + azar(-.35, .35);
+  return {
+    x: Math.cos(ang) * radio, z: Math.sin(ang) * radio,
+    y: azar(-40, 40) * (1 - radio / 1100),
+    r: azar(.8, 2.8), color: COLORES[Math.floor(azar(0, COLORES.length))]
+  };
+});
+
+// Capibara dibujado una sola vez
+function crearCapibara() {
+  const s = document.createElement("canvas");
+  s.width = 200; s.height = 160;
+  const g = s.getContext("2d");
+  const ovalo = (x, y, rx, ry, color) => {
+    g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  };
+  [45, 75, 115, 140].forEach(x => ovalo(x, 135, 11, 18, "#7d4f2c"));  // patas
+  ovalo(85, 100, 68, 42, "#a8714a");    // cuerpo
+  ovalo(140, 65, 40, 36, "#b57d54");    // cabeza
+  ovalo(166, 76, 25, 23, "#9a6540");    // hocico
+  ovalo(118, 32, 10, 12, "#7d4f2c");    // orejas
+  ovalo(145, 29, 10, 12, "#7d4f2c");
+  ovalo(146, 58, 5, 6, "#1c0f08");      // ojo
+  ovalo(148, 56, 1.8, 1.8, "#fff");
+  ovalo(182, 68, 4, 3, "#3b2213");      // nariz
+  ovalo(142, 78, 9, 6, "#ff9bbd");      // moflete
+  g.font = "34px sans-serif"; g.fillText("💗", 55, 55);
+  return s;
+}
+const capi = crearCapibara();
+
+const capibaras = Array.from({length: 14}, (_, i) => {
+  const ang = i / 14 * Math.PI * 2, radio = azar(200, 750);
+  return { x: Math.cos(ang) * radio, z: Math.sin(ang) * radio, y: azar(-220, 220), f: azar(0, 6) };
+});
+const textos = Array.from({length: 16}, (_, i) => {
+  const ang = i / 16 * Math.PI * 2 + .2, radio = azar(150, 800);
+  return { x: Math.cos(ang) * radio, z: Math.sin(ang) * radio, y: azar(-280, 280), t: MENSAJES[i % MENSAJES.length] };
+});
+
+// Cámara
+let giro = 0, inclinacion = .5, distancia = 1100;
+const dedos = new Map();
+let separacion = 0, recorrido = 0, tocables = [];
+
+function proyectar(p) {
+  const x = p.x * Math.cos(giro) - p.z * Math.sin(giro);
+  const z = p.x * Math.sin(giro) + p.z * Math.cos(giro);
+  const y = p.y * Math.cos(inclinacion) - z * Math.sin(inclinacion);
+  const prof = p.y * Math.sin(inclinacion) + z * Math.cos(inclinacion) + distancia;
+  if (prof < 60) return null;
+  const e = 600 / prof;
+  return { sx: W / 2 + x * e, sy: H / 2 + y * e, e, prof };
+}
+
+const zoom = d => distancia = Math.min(2500, Math.max(150, d));
+const carta = document.getElementById("carta");
+
+canvas.addEventListener("pointerdown", e => {
+  canvas.setPointerCapture(e.pointerId);
+  if (dedos.size === 0) recorrido = 0;
+  dedos.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  separacion = 0;
+});
+canvas.addEventListener("pointermove", e => {
+  const antes = dedos.get(e.pointerId);
+  if (!antes) return;
+  const dx = e.clientX - antes.x, dy = e.clientY - antes.y;
+  dedos.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  recorrido += Math.abs(dx) + Math.abs(dy);
+  if (dedos.size === 1) {
+    giro -= dx * .005;
+    inclinacion = Math.min(1.4, Math.max(-1.4, inclinacion - dy * .005));
+  } else {
+    const [a, b] = [...dedos.values()];
+    const s = Math.hypot(a.x - b.x, a.y - b.y);
+    if (separacion) zoom(distancia - (s - separacion) * 4);
+    separacion = s;
+    recorrido += 20;
+  }
+});
+canvas.addEventListener("pointerup", e => {
+  dedos.delete(e.pointerId);
+  separacion = 0;
+  if (recorrido > 8) return;
+  const tocado = tocables.find(c => Math.hypot(c.sx - e.clientX, c.sy - e.clientY) < c.radio);
+  if (tocado) {
+    carta.textContent = MENSAJES[Math.floor(Math.random() * MENSAJES.length)];
+    carta.classList.add("visible");
+  } else carta.classList.remove("visible");
+});
+canvas.addEventListener("pointercancel", e => dedos.delete(e.pointerId));
+canvas.addEventListener("wheel", e => { e.preventDefault(); zoom(distancia + e.deltaY); }, {passive: false});
+carta.onclick = () => carta.classList.remove("visible");
+
+// Estrellas fugaces
+const fugaces = [];
+let siguienteFugaz = 0;
+function dibujarFugaces(t) {
+  if (t > siguienteFugaz) {
+    fugaces.push({x: azar(0, W), y: azar(-20, H * .5), vx: azar(5, 9) * (Math.random() < .5 ? -1 : 1), vy: azar(3, 6), vida: 1});
+    siguienteFugaz = t + azar(300, 1200);
+  }
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  for (let i = fugaces.length - 1; i >= 0; i--) {
+    const f = fugaces[i];
+    f.x += f.vx; f.y += f.vy; f.vida -= .014;
+    if (f.vida <= 0) { fugaces.splice(i, 1); continue; }
+    const cola = ctx.createLinearGradient(f.x, f.y, f.x - f.vx * 14, f.y - f.vy * 14);
+    cola.addColorStop(0, `rgba(255,255,255,${f.vida})`);
+    cola.addColorStop(1, "rgba(255,140,220,0)");
+    ctx.strokeStyle = cola;
+    ctx.beginPath();
+    ctx.moveTo(f.x, f.y);
+    ctx.lineTo(f.x - f.vx * 14, f.y - f.vy * 14);
+    ctx.stroke();
+  }
+}
+
+// Felicitación en el centro
+function dibujarFelicitacion(t) {
+  const tam = Math.min(W * .12, 72) * (1 + .04 * Math.sin(t * .003));
+  ctx.font = `bold ${tam}px system-ui`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.shadowColor = "#ffb300"; ctx.shadowBlur = 25;
+  ctx.fillStyle = "#fff3c4";
+  ctx.fillText("¡Feliz 2027! 🎆", W / 2, H / 2);
+  ctx.shadowBlur = 0;
+  ctx.textBaseline = "alphabetic";
+}
+
+function animar(t) {
+  ctx.fillStyle = "#05010f";
+  ctx.fillRect(0, 0, W, H);
+
+  for (const s of fondo) {
+    s.x = (s.x + s.v) % 1;
+    ctx.globalAlpha = .5 + .5 * Math.sin(t * .002 + s.f);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
+  }
+  ctx.globalAlpha = 1;
+
+  const brillo = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, 220 * 1100 / distancia);
+  brillo.addColorStop(0, "rgba(255,120,210,.45)");
+  brillo.addColorStop(1, "rgba(120,60,255,0)");
+  ctx.fillStyle = brillo;
+  ctx.fillRect(0, 0, W, H);
+
+  if (dedos.size === 0) giro += .0015;
+
+  for (const s of estrellas) {
+    const p = proyectar(s);
+    if (!p) continue;
+    ctx.fillStyle = s.color;
+    const r = Math.min(s.r * p.e * 1.5, 5);
+    ctx.fillRect(p.sx, p.sy, r, r);
+  }
+
+  // Capibaras y mensajes, de lejos a cerca
+  const cosas = [...capibaras, ...textos]
+    .map(o => ({o, p: proyectar(o)}))
+    .filter(c => c.p)
+    .sort((a, b) => b.p.prof - a.p.prof);
+
+  tocables = [];
+  for (const {o, p} of cosas) {
+    if (o.t) {
+      ctx.font = `bold ${Math.min(34, 24 * p.e)}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.shadowColor = "#ff4fb5"; ctx.shadowBlur = 12;
+      ctx.fillStyle = "#ffe3f3";
+      ctx.fillText(o.t, p.sx, p.sy);
+      ctx.shadowBlur = 0;
+    } else {
+      const w = Math.min(220, 130 * p.e), h = w * .8;
+      const flota = Math.sin(t * .002 + o.f) * 8 * p.e;
+      ctx.drawImage(capi, p.sx - w/2, p.sy - h/2 + flota, w, h);
+      tocables.unshift({sx: p.sx, sy: p.sy + flota, radio: Math.max(24, w/2)});
+    }
+  }
+  dibujarFugaces(t);
+  dibujarFelicitacion(t);
+  requestAnimationFrame(animar);
+}
+requestAnimationFrame(animar);
+</script>
+</body>
+</html>
